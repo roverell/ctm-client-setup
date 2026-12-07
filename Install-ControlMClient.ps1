@@ -13,7 +13,7 @@
 #>
 
 $ErrorActionPreference = 'Stop'
-$ScriptVersion = '2026-03-23-v11'
+$ScriptVersion = '2026-03-23-v12'
 $Host.UI.RawUI.WindowTitle = "Control-M client setup $ScriptVersion"
 
 function Write-Step {
@@ -71,11 +71,17 @@ function Write-ProgressBarLine {
 function Get-FileCountFast {
   param([string]$Root)
   if (-not (Test-Path -LiteralPath $Root)) { return 0 }
-  $n = 0
-  foreach ($null in [System.IO.Directory]::EnumerateFiles($Root, '*', [System.IO.SearchOption]::AllDirectories)) {
-    $n++
+  $prev = $ErrorActionPreference
+  $ErrorActionPreference = 'SilentlyContinue'
+  try {
+    return @([System.IO.Directory]::GetFiles($Root, '*', [System.IO.SearchOption]::AllDirectories)).Count
   }
-  return $n
+  catch {
+    return 0
+  }
+  finally {
+    $ErrorActionPreference = $prev
+  }
 }
 
 function Copy-TreeWithProgress {
@@ -93,32 +99,45 @@ function Copy-TreeWithProgress {
   Write-Info ("{0}: scanning source..." -f $Label)
   $totalFiles = Get-FileCountFast -Root $Source
   if ($totalFiles -lt 1) { $totalFiles = 1 }
-  Write-Info ("{0}: {1} files - robocopy /MT:16" -f $Label, $totalFiles)
+  Write-Host ('  [>>] {0}: {1} files - starting robocopy /MT:16' -f $Label, $totalFiles) -ForegroundColor Cyan
 
   $sw = [System.Diagnostics.Stopwatch]::StartNew()
 
-  # Single ArgumentList string keeps quoted UNC paths with spaces intact
-  $argLine = '"{0}" "{1}" /E /MT:16 /R:1 /W:1 /NFL /NDL /NP /NJH /NJS' -f $Source, $Destination
-  $p = Start-Process -FilePath 'robocopy.exe' -ArgumentList $argLine -PassThru -WindowStyle Hidden
+  # Job keeps UNC paths with spaces intact (call operator), and lets us poll progress
+  $job = Start-Job -ScriptBlock {
+    param($Source, $Destination)
+    & robocopy.exe $Source $Destination /E /MT:16 /R:1 /W:1 /NFL /NDL /NP /NJH /NJS | Out-Null
+    return $LASTEXITCODE
+  } -ArgumentList $Source, $Destination
 
-  while (-not $p.HasExited) {
+  $lastSecs = -1
+  while ($job.State -eq 'Running') {
     $done = Get-FileCountFast -Root $Destination
-    $pct = [Math]::Min(99.0, (100.0 * $done / $totalFiles))
+    $pct = [Math]::Min(99, [int][Math]::Floor((100.0 * $done) / $totalFiles))
     $secs = [int]$sw.Elapsed.TotalSeconds
-    Write-ProgressBarLine -Label $Label -Percent $pct -Detail ('{0}/{1} files  {2}s' -f $done, $totalFiles, $secs)
+    $status = ('{0}/{1} files  {2}s' -f $done, $totalFiles, $secs)
+
+    Write-Progress -Activity $Label -Status $status -PercentComplete $pct
+
+    # Print a new host line each second - visible even when Write-Progress UI is unavailable
+    if ($secs -ne $lastSecs) {
+      Write-Host ('  [>>] {0}  {1,3}%  {2}' -f $Label, $pct, $status) -ForegroundColor DarkCyan
+      $lastSecs = $secs
+    }
     Start-Sleep -Milliseconds 400
   }
 
-  $code = $p.ExitCode
-  # robocopy: 0-7 = success with varying copy stats
+  Write-Progress -Activity $Label -Completed
+
+  $code = Receive-Job -Job $job -Wait
+  Remove-Job -Job $job -Force -ErrorAction SilentlyContinue
   if ($code -ge 8) {
-    Write-Host ''
     throw ("{0} failed (robocopy exit {1})" -f $Label, $code)
   }
 
   $secs = [Math]::Max(1, [int]$sw.Elapsed.TotalSeconds)
   $final = Get-FileCountFast -Root $Destination
-  Write-ProgressBarLine -Label $Label -Percent 100 -Detail ('{0}/{1} files  {2}s' -f $final, $totalFiles, $secs)
+  Write-Host ('  [OK] {0}: {1}/{2} files in {3}s' -f $Label, $final, $totalFiles, $secs) -ForegroundColor Green
 }
 
 function Wait-ProcessWithPulse {
