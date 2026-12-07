@@ -4,7 +4,7 @@
   Install Control-M Workload Automation client (EM) with Java if missing.
 
 .NOTES
-  UTF-8 with BOM required for Windows PowerShell 5.1 emoji/unicode.
+  ASCII-only console output for Windows PowerShell 5.1 compatibility.
   Sources:
   - https://kmartau.atlassian.net/wiki/spaces/CDO/pages/57245776/Control-M+BMC
   - https://kmartau.atlassian.net/wiki/spaces/CDO/pages/78250017/Getting+started+with+Control-M
@@ -13,29 +13,29 @@
 #>
 
 $ErrorActionPreference = 'Stop'
-$ScriptVersion = '2026-03-23-v7'
+$ScriptVersion = '2026-03-23-v8'
 $Host.UI.RawUI.WindowTitle = "Control-M client setup $ScriptVersion"
 
 function Write-Step {
-  param([string]$Emoji, [string]$Message, [ConsoleColor]$Color = 'Cyan')
+  param([string]$Tag, [string]$Message, [ConsoleColor]$Color = 'Cyan')
   Write-Host ''
-  Write-Host ('{0}  {1}' -f $Emoji, $Message) -ForegroundColor $Color
+  Write-Host ('[{0}]  {1}' -f $Tag, $Message) -ForegroundColor $Color
 }
 
 function Write-Ok([string]$Message) {
-  Write-Host ('  ✅  {0}' -f $Message) -ForegroundColor Green
+  Write-Host ('  [OK]  {0}' -f $Message) -ForegroundColor Green
 }
 
 function Write-Info([string]$Message) {
-  Write-Host ('  📌  {0}' -f $Message) -ForegroundColor Gray
+  Write-Host ('  [..]  {0}' -f $Message) -ForegroundColor Gray
 }
 
 function Write-WarnLine([string]$Message) {
-  Write-Host ('  ⚠  {0}' -f $Message) -ForegroundColor Yellow
+  Write-Host ('  [!]  {0}' -f $Message) -ForegroundColor Yellow
 }
 
 function Write-Fail([string]$Message) {
-  Write-Host ('  ❌  {0}' -f $Message) -ForegroundColor Red
+  Write-Host ('  [X]  {0}' -f $Message) -ForegroundColor Red
 }
 
 function Write-RewriteLine {
@@ -62,7 +62,7 @@ function Write-ProgressBarLine {
   $filled = [int][Math]::Round(($pct / 100.0) * $width)
   $bar = ('#' * $filled) + ('-' * ($width - $filled))
   $suffix = if ($Detail) { "  $Detail" } else { '' }
-  Write-RewriteLine ('  ⏳ {0} [{1}] {2,3}%{3}' -f $Label, $bar, $pct, $suffix)
+  Write-RewriteLine ('  >> {0} [{1}] {2,3}%{3}' -f $Label, $bar, $pct, $suffix)
   if ($pct -ge 100) {
     Write-Host ''
   }
@@ -123,7 +123,7 @@ function Wait-ProcessWithPulse {
 }
 
 Write-Host ''
-Write-Host '🚀  Control-M Workload Automation client setup' -ForegroundColor Magenta
+Write-Host '=== Control-M Workload Automation client setup ===' -ForegroundColor Magenta
 Write-Host ('    script {0}' -f $ScriptVersion) -ForegroundColor DarkGray
 if ($MyInvocation.MyCommand.Path) {
   Write-Host ('    {0}' -f $MyInvocation.MyCommand.Path) -ForegroundColor DarkGray
@@ -221,7 +221,7 @@ function Find-VendorJreX64Installer {
 }
 
 function Install-OracleJre18 {
-  Write-Step '☕' '64-bit Java not detected - installing Oracle JRE 1.8'
+  Write-Step 'JAVA' '64-bit Java not detected - installing Oracle JRE 1.8'
 
   $jre = Get-ChildItem $pkgs -Directory -Filter '*Oracle*JRE*1.8*' |
     Sort-Object Name -Descending |
@@ -297,7 +297,7 @@ function Show-JavaProbe {
 }
 
 # --- main ---
-Write-Step '🔍' 'Checking for 64-bit Java'
+Write-Step 'CHECK' 'Checking for 64-bit Java'
 Update-SessionPath
 $javaHome = Find-JavaHome64
 if ($javaHome) {
@@ -345,7 +345,7 @@ Get-JavaVersionText -JavaExe $javaExe | ForEach-Object {
   }
 }
 
-Write-Step '📦' 'Staging Control-M client installer'
+Write-Step 'COPY' 'Staging Control-M client installer'
 $src = Join-Path $pkgs 'Bmc Software Control M Enterprise Manager 9.0.21.200\Files'
 $dst = Join-Path $env:TEMP 'ctm-em'
 Write-Info "From: $src"
@@ -353,7 +353,7 @@ Write-Info "To:   $dst"
 Copy-TreeWithProgress -Source $src -Destination $dst -Label 'Control-M files'
 Write-Ok 'Installer staged'
 
-Write-Step '🚀' 'Launching Control-M setup'
+Write-Step 'SETUP' 'Launching Control-M setup'
 Write-Host @'
   When the wizard asks for config / EM host, enter:  CTM-TEST
   Connection test may fail - continue anyway
@@ -378,5 +378,5 @@ else {
 }
 
 Write-Host ''
-Write-Ok 'Setup process launched - finish the wizard, then add your environments. 🎉'
+Write-Ok 'Setup process launched - finish the wizard, then add your environments.'
 Write-Host ''
