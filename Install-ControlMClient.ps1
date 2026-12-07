@@ -13,7 +13,7 @@
 #>
 
 $ErrorActionPreference = 'Stop'
-$ScriptVersion = '2026-03-23-v9'
+$ScriptVersion = '2026-03-23-v10'
 $Host.UI.RawUI.WindowTitle = "Control-M client setup $ScriptVersion"
 
 function Write-Step {
@@ -83,24 +83,15 @@ function Copy-TreeWithProgress {
   Write-Info ("{0}: robocopy /MT (fast path)" -f $Label)
   $sw = [System.Diagnostics.Stopwatch]::StartNew()
 
-  # /MIR mirror would delete extras; /E copies subdirs including empty
-  # /MT multithreaded; /R:1 /W:1 fail fast on locks; quiet-ish logging
-  $args = @(
-    $Source
-    $Destination
-    '/E'
-    '/MT:16'
-    '/R:1'
-    '/W:1'
-    '/NFL'
-    '/NDL'
-    '/NP'
-    '/NJH'
-  )
-  $p = Start-Process -FilePath robocopy.exe -ArgumentList $args -Wait -PassThru -NoNewWindow
+  # Use call operator so paths with spaces stay as single args.
+  # Start-Process -ArgumentList splits on spaces and breaks UNC paths like
+  # "Bmc Software Control M Enterprise Manager ..."
+  # /E copy subdirs; /MT multithreaded; /R:1 /W:1 fail fast; quiet-ish logging
+  & robocopy.exe $Source $Destination /E /MT:16 /R:1 /W:1 /NFL /NDL /NP /NJH /NJS | Out-Null
+  $code = $LASTEXITCODE
   # robocopy: 0-7 = success with varying copy stats
-  if ($p.ExitCode -ge 8) {
-    throw ("{0} failed (robocopy exit {1})" -f $Label, $p.ExitCode)
+  if ($code -ge 8) {
+    throw ("{0} failed (robocopy exit {1})" -f $Label, $code)
   }
 
   $secs = [Math]::Max(1, [int]$sw.Elapsed.TotalSeconds)
