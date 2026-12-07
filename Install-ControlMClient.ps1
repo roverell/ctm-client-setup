@@ -13,7 +13,7 @@
 #>
 
 $ErrorActionPreference = 'Stop'
-$ScriptVersion = '2026-03-23-v8'
+$ScriptVersion = '2026-03-23-v9'
 $Host.UI.RawUI.WindowTitle = "Control-M client setup $ScriptVersion"
 
 function Write-Step {
@@ -80,27 +80,31 @@ function Copy-TreeWithProgress {
   }
   New-Item -ItemType Directory -Path $Destination -Force | Out-Null
 
-  $files = @(Get-ChildItem -LiteralPath $Source -Recurse -File -Force)
-  $total = [Math]::Max(1, $files.Count)
-  $i = 0
+  Write-Info ("{0}: robocopy /MT (fast path)" -f $Label)
   $sw = [System.Diagnostics.Stopwatch]::StartNew()
 
-  foreach ($file in $files) {
-    $i++
-    $rel = $file.FullName.Substring($Source.Length).TrimStart('\')
-    $target = Join-Path $Destination $rel
-    $targetDir = Split-Path -Parent $target
-    if (-not (Test-Path -LiteralPath $targetDir)) {
-      New-Item -ItemType Directory -Path $targetDir -Force | Out-Null
-    }
-    Copy-Item -LiteralPath $file.FullName -Destination $target -Force
-
-    if (($i % 5 -eq 0) -or ($i -eq $total) -or $sw.ElapsedMilliseconds -gt 200) {
-      Write-ProgressBarLine -Label $Label -Percent (($i / $total) * 100) -Detail ('{0}/{1} files' -f $i, $total)
-      $sw.Restart()
-    }
+  # /MIR mirror would delete extras; /E copies subdirs including empty
+  # /MT multithreaded; /R:1 /W:1 fail fast on locks; quiet-ish logging
+  $args = @(
+    $Source
+    $Destination
+    '/E'
+    '/MT:16'
+    '/R:1'
+    '/W:1'
+    '/NFL'
+    '/NDL'
+    '/NP'
+    '/NJH'
+  )
+  $p = Start-Process -FilePath robocopy.exe -ArgumentList $args -Wait -PassThru -NoNewWindow
+  # robocopy: 0-7 = success with varying copy stats
+  if ($p.ExitCode -ge 8) {
+    throw ("{0} failed (robocopy exit {1})" -f $Label, $p.ExitCode)
   }
-  Write-ProgressBarLine -Label $Label -Percent 100 -Detail ('{0}/{1} files' -f $total, $total)
+
+  $secs = [Math]::Max(1, [int]$sw.Elapsed.TotalSeconds)
+  Write-ProgressBarLine -Label $Label -Percent 100 -Detail ('done in {0}s' -f $secs)
 }
 
 function Wait-ProcessWithPulse {
