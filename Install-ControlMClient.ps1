@@ -13,7 +13,7 @@
 #>
 
 $ErrorActionPreference = 'Stop'
-$ScriptVersion = '2026-03-23-v10'
+$ScriptVersion = '2026-03-23-v11'
 $Host.UI.RawUI.WindowTitle = "Control-M client setup $ScriptVersion"
 
 function Write-Step {
@@ -68,6 +68,16 @@ function Write-ProgressBarLine {
   }
 }
 
+function Get-FileCountFast {
+  param([string]$Root)
+  if (-not (Test-Path -LiteralPath $Root)) { return 0 }
+  $n = 0
+  foreach ($null in [System.IO.Directory]::EnumerateFiles($Root, '*', [System.IO.SearchOption]::AllDirectories)) {
+    $n++
+  }
+  return $n
+}
+
 function Copy-TreeWithProgress {
   param(
     [Parameter(Mandatory)][string]$Source,
@@ -80,22 +90,35 @@ function Copy-TreeWithProgress {
   }
   New-Item -ItemType Directory -Path $Destination -Force | Out-Null
 
-  Write-Info ("{0}: robocopy /MT (fast path)" -f $Label)
+  Write-Info ("{0}: scanning source..." -f $Label)
+  $totalFiles = Get-FileCountFast -Root $Source
+  if ($totalFiles -lt 1) { $totalFiles = 1 }
+  Write-Info ("{0}: {1} files - robocopy /MT:16" -f $Label, $totalFiles)
+
   $sw = [System.Diagnostics.Stopwatch]::StartNew()
 
-  # Use call operator so paths with spaces stay as single args.
-  # Start-Process -ArgumentList splits on spaces and breaks UNC paths like
-  # "Bmc Software Control M Enterprise Manager ..."
-  # /E copy subdirs; /MT multithreaded; /R:1 /W:1 fail fast; quiet-ish logging
-  & robocopy.exe $Source $Destination /E /MT:16 /R:1 /W:1 /NFL /NDL /NP /NJH /NJS | Out-Null
-  $code = $LASTEXITCODE
+  # Single ArgumentList string keeps quoted UNC paths with spaces intact
+  $argLine = '"{0}" "{1}" /E /MT:16 /R:1 /W:1 /NFL /NDL /NP /NJH /NJS' -f $Source, $Destination
+  $p = Start-Process -FilePath 'robocopy.exe' -ArgumentList $argLine -PassThru -WindowStyle Hidden
+
+  while (-not $p.HasExited) {
+    $done = Get-FileCountFast -Root $Destination
+    $pct = [Math]::Min(99.0, (100.0 * $done / $totalFiles))
+    $secs = [int]$sw.Elapsed.TotalSeconds
+    Write-ProgressBarLine -Label $Label -Percent $pct -Detail ('{0}/{1} files  {2}s' -f $done, $totalFiles, $secs)
+    Start-Sleep -Milliseconds 400
+  }
+
+  $code = $p.ExitCode
   # robocopy: 0-7 = success with varying copy stats
   if ($code -ge 8) {
+    Write-Host ''
     throw ("{0} failed (robocopy exit {1})" -f $Label, $code)
   }
 
   $secs = [Math]::Max(1, [int]$sw.Elapsed.TotalSeconds)
-  Write-ProgressBarLine -Label $Label -Percent 100 -Detail ('done in {0}s' -f $secs)
+  $final = Get-FileCountFast -Root $Destination
+  Write-ProgressBarLine -Label $Label -Percent 100 -Detail ('{0}/{1} files  {2}s' -f $final, $totalFiles, $secs)
 }
 
 function Wait-ProcessWithPulse {
